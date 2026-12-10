@@ -271,34 +271,227 @@ public class ImportTests
 
 public class SimulationTests
 {
-    [Fact]
-    public void ExampleMapShowsStampingOverproductionAndWeldingConstraint()
+    /// <summary>Supplier → Raw → P1 → WIP → P2 → Customer, takt 60 s, 8 h/day.</summary>
+    private static ValueStreamMap Line(double ct1 = 30, double ct2 = 40, double raw = 5000, double wip = 0, Action<ValueStreamMap>? configure = null)
     {
-        var store = new MapStore(Path.Combine(Path.GetTempPath(), "vsm-tests-" + Guid.NewGuid()));
-        var map = store.CreateSampleMap();
-        var sim = new FlowSimulator(map);
-        Assert.Equal(60, sim.Takt);
-        Assert.False(sim.TaktIsEstimated);
-        for (int i = 0; i < 550; i++) sim.Advance(1.0 / 30.0, 5);
-        var summary = sim.GetSummary();
-        Assert.True(summary.SimTime > 3600);
-        Assert.True(summary.Shipped > 50);
-        Assert.Equal("Stamped", summary.Accumulations[0].Element.Name);
-        Assert.Contains(summary.Constraints, c => c.Element.Name == "Welding");
-        var csv = Exports.FlowSummaryCsv(summary, map.Title);
-        Assert.StartsWith("Section,Item,Value,Detail", csv);
-        Assert.Contains("Constraint,Welding,", csv);
+        var map = new ValueStreamMap("Line") { CustomerDemandPerDay = 480, AvailableTimePerDay = 8 * 3600 };
+        var supplier = new VsmElement(ElementKind.Supplier, 100, 100, "Supplier");
+        var rawStock = new VsmElement(ElementKind.Inventory, 200, 500, "Raw"); rawStock.Metrics.InventoryQty = raw;
+        var p1 = new VsmElement(ElementKind.Process, 400, 500, "P1"); p1.Metrics.CycleTime = ct1;
+        var wipStock = new VsmElement(ElementKind.Inventory, 600, 500, "WIP"); wipStock.Metrics.InventoryQty = wip;
+        var p2 = new VsmElement(ElementKind.Process, 800, 500, "P2"); p2.Metrics.CycleTime = ct2;
+        var customer = new VsmElement(ElementKind.Customer, 1000, 100, "Customer");
+        map.Elements.AddRange(new[] { supplier, rawStock, p1, wipStock, p2, customer });
+        map.Connections.AddRange(new[]
+        {
+            new VsmConnection(ConnectionKind.MaterialFlow, supplier.Id, rawStock.Id),
+            new VsmConnection(ConnectionKind.Push, rawStock.Id, p1.Id),
+            new VsmConnection(ConnectionKind.Push, p1.Id, wipStock.Id),
+            new VsmConnection(ConnectionKind.Push, wipStock.Id, p2.Id),
+            new VsmConnection(ConnectionKind.MaterialFlow, p2.Id, customer.Id),
+        });
+        configure?.Invoke(map);
+        return map;
+    }
+
+    private static FlowSimulator.Node Node(FlowSimulator sim, string name) => sim.Nodes.First(n => n.Element.Name == name);
+    private static VsmElement El(ValueStreamMap map, string name) => map.Elements.First(e => e.Name == name);
+    private static ValueStreamMap Sample() => new MapStore(Path.Combine(Path.GetTempPath(), "vsm-tests-" + Guid.NewGuid())).CreateSampleMap();
+
+    [Fact]
+    public void ResultDoesNotDependOnPlaybackSpeedOrFrameRate()
+    {
+        var map = Line();
+        var results = new List<double[]>();
+        foreach (var (speed, frame) in new[] { (0.5, 1.0 / 60), (1.0, 1.0 / 60), (2.0, 1.0 / 30), (5.0, 1.0 / 20), (25.0, 0.2) })
+        {
+            var sim = new FlowSimulator(map);
+            for (int i = 0; i < 2_000_000 && !sim.IsFinished; i++) sim.Advance(frame, speed);
+            results.Add(new[] { sim.Shipped, Node(sim, "WIP").Queue, Node(sim, "Raw").Queue, Node(sim, "P1").Completed });
+        }
+        var direct = new FlowSimulator(map);
+        direct.RunToEnd();
+        results.Add(new[] { direct.Shipped, Node(direct, "WIP").Queue, Node(direct, "Raw").Queue, Node(direct, "P1").Completed });
+        Assert.All(results, r => Assert.Equal(results[0], r));
+        Assert.True(results[0][0] > 400);
     }
 
     [Fact]
-    public void SimulationEndsAtDayLengthAndTokensStayBounded()
+    public void SampleMapMatchesAppleAppAtEverySpeed()
     {
-        var store = new MapStore(Path.Combine(Path.GetTempPath(), "vsm-tests-" + Guid.NewGuid()));
-        var sim = new FlowSimulator(store.CreateSampleMap());
-        for (int i = 0; i < 20_000 && !sim.IsFinished; i++) sim.Advance(0.1, 5);
-        Assert.True(sim.IsFinished);
-        Assert.Equal(sim.DayLength, sim.SimTime);
-        Assert.True(sim.Tokens.Count <= 400);
-        Assert.InRange(sim.Shipped, 400, 470);
+        var map = Sample();
+        var shipped = new List<double>();
+        foreach (var speed in new[] { 1.0, 2.0, 5.0 })
+        {
+            var sim = new FlowSimulator(map);
+            while (!sim.IsFinished) sim.Advance(1.0 / 60, speed);
+            shipped.Add(sim.Shipped);
+        }
+        Assert.Single(shipped.Distinct());
+        Assert.InRange(shipped[0], 458, 460);
+        var s = new FlowSimulator(map);
+        for (int i = 0; i < 550; i++) s.Advance(1.0 / 30.0, 5);
+        var summary = s.GetSummary();
+        Assert.Equal("Stamped", summary.Accumulations[0].Element.Name);
+        Assert.Equal(new[] { "Assembly" }, summary.Constraints.Select(c => c.Element.Name));
+        Assert.Equal(new[] { "Stamping", "Welding", "Assembly" }, summary.Utilization.Select(u => u.Element.Name));
+        var csv = Exports.FlowSummaryCsv(summary, map.Title);
+        Assert.StartsWith("Section,Item,Value,Detail", csv);
+        Assert.Contains("Constraint,Assembly,", csv);
+        Assert.Contains("Utilization,Welding,", csv);
+        Assert.True(s.Tokens.Count <= 300);
+    }
+
+    [Fact]
+    public void CalendarFinishSpansShiftsAndWeekends()
+    {
+        var cal = new WorkCalendar(8, 5);
+        Assert.True(cal.IsOpen(0));
+        Assert.False(cal.IsOpen(8 * 3600));
+        Assert.Equal(86_400, cal.NextOpen(9 * 3600));
+        Assert.Equal(7 * 86_400, cal.NextOpen(4 * 86_400 + 9 * 3600));
+        Assert.Equal(86_400 + 3600, cal.Finish(7 * 3600, 2 * 3600));
+        Assert.Equal(100, cal.Finish(0, 100));
+    }
+
+    [Fact]
+    public void ShorterShiftProducesLess()
+    {
+        var a = new FlowSimulator(Line(30, 30, configure: m => El(m, "P1").Metrics.HoursPerDay = 4));
+        var b = new FlowSimulator(Line(30, 30));
+        a.RunToEnd(); b.RunToEnd();
+        Assert.InRange(Node(b, "P1").Completed, 959, 961);
+        Assert.InRange(Node(a, "P1").Completed, 479, 481);
+        Assert.Equal(4 * 3600, Node(a, "P1").OpenTime, 0);
+        Assert.Equal(8 * 3600, Node(a, "P2").OpenTime, 0);
+    }
+
+    [Fact]
+    public void WeekHorizonRunsFiveWorkingDays()
+    {
+        var sim = new FlowSimulator(Line(), SimulationHorizon.Week);
+        sim.RunToEnd();
+        Assert.Equal(604_800, sim.SimTime);
+        Assert.Equal(5 * 8 * 3600, sim.ActiveLength);
+        Assert.InRange(sim.Shipped, 5 * 480 - 6, 5 * 480 + 6);
+        Assert.Equal("1 week", sim.GetSummary().Horizon);
+        Assert.Equal(1, sim.Progress, 4);
+    }
+
+    [Fact]
+    public void WorkCentersMultiplyCapacity()
+    {
+        var one = new FlowSimulator(Line(120, 10));
+        var three = new FlowSimulator(Line(120, 10, configure: m => El(m, "P1").Metrics.WorkCenters = 3));
+        one.RunToEnd(); three.RunToEnd();
+        Assert.InRange(Node(one, "P1").Completed, 239, 241);
+        Assert.InRange(Node(three, "P1").Completed, 717, 723);
+        Assert.Equal(40, new ElementMetrics { CycleTime = 120, WorkCenters = 3 }.LineCycleTime);
+        Assert.True(Node(one, "P1").Load > 1);
+        Assert.True(Node(three, "P1").Load < 1);
+    }
+
+    [Fact]
+    public void FullStockStopsUpstreamOrIsOnlyFlagged()
+    {
+        var stop = new FlowSimulator(Line(10, 40, configure: m => El(m, "WIP").Metrics.MaxQuantity = 20));
+        stop.RunToEnd();
+        Assert.True(Node(stop, "WIP").PeakQueue <= 20);
+        Assert.False(Node(stop, "WIP").OverCapacity);
+        Assert.True(Node(stop, "P1").BlockedFraction > 0.5);
+        Assert.False(stop.GetSummary().StockLimits[0].Exceeded);
+
+        var flag = new FlowSimulator(Line(10, 40, configure: m => { El(m, "WIP").Metrics.MaxQuantity = 20; El(m, "WIP").Metrics.StopUpstreamWhenFull = false; }));
+        flag.RunToEnd();
+        Assert.True(Node(flag, "WIP").PeakQueue > 1000);
+        Assert.True(Node(flag, "WIP").OverCapacity);
+        Assert.Equal(0, Node(flag, "P1").BlockedFraction);
+        Assert.True(flag.GetSummary().StockLimits[0].Exceeded);
+    }
+
+    [Fact]
+    public void PercentageSplitRoutesFlowByShare()
+    {
+        var map = new ValueStreamMap("Split") { CustomerDemandPerDay = 480, AvailableTimePerDay = 8 * 3600 };
+        var stock = new VsmElement(ElementKind.Inventory, 100, 300, "In"); stock.Metrics.InventoryQty = 10_000;
+        var qc = new VsmElement(ElementKind.Process, 300, 300, "QC"); qc.Metrics.CycleTime = 20;
+        var market = new VsmElement(ElementKind.Supermarket, 500, 200, "Supermarket");
+        var rework = new VsmElement(ElementKind.Inventory, 500, 400, "Rework");
+        map.Elements.AddRange(new[] { stock, qc, market, rework });
+        map.Connections.Add(new VsmConnection(ConnectionKind.Push, stock.Id, qc.Id));
+        map.Connections.Add(new VsmConnection(ConnectionKind.Push, qc.Id, market.Id) { SharePercent = 80 });
+        map.Connections.Add(new VsmConnection(ConnectionKind.Push, qc.Id, rework.Id) { SharePercent = 20 });
+        var sim = new FlowSimulator(map);
+        sim.RunToEnd();
+        var total = Node(sim, "QC").Completed;
+        Assert.InRange(total, 1439, 1441);
+        Assert.Equal(0.8, Node(sim, "Supermarket").Queue / total, 2);
+        Assert.Equal(0.2, Node(sim, "Rework").Queue / total, 2);
+        Assert.Equal(0.2, Node(sim, "Rework").FlowFraction, 4);
+
+        map.Connections[2].SharePercent = null;
+        map.Connections[1].SharePercent = 70;
+        var sim2 = new FlowSimulator(map);
+        sim2.RunToEnd();
+        Assert.Equal(0.3, Node(sim2, "Rework").Queue / Node(sim2, "QC").Completed, 2);
+    }
+
+    [Fact]
+    public void OnlyOneBottleneckIsFlaggedEvenWithStocksBetween()
+    {
+        var map = Line(50, 70, 5000, 500);
+        var p0 = new VsmElement(ElementKind.Process, 150, 500, "P0"); p0.Metrics.CycleTime = 30;
+        var pre = new VsmElement(ElementKind.Inventory, 120, 500, "Pre"); pre.Metrics.InventoryQty = 9000;
+        map.Elements.AddRange(new[] { p0, pre });
+        El(map, "Raw").Metrics.InventoryQty = 0;
+        map.Connections.Add(new VsmConnection(ConnectionKind.Push, pre.Id, p0.Id));
+        map.Connections.Add(new VsmConnection(ConnectionKind.Push, p0.Id, El(map, "Raw").Id));
+        var sim = new FlowSimulator(map);
+        sim.AdvanceBy(4 * 3600);
+        Assert.Equal(2, sim.BottleneckLevel(Node(sim, "P2")));
+        Assert.Equal(1, sim.BottleneckLevel(Node(sim, "P1")));
+        Assert.Equal(0, sim.BottleneckLevel(Node(sim, "P0")));
+        Assert.Equal(new[] { "P2" }, sim.GetSummary().Constraints.Select(c => c.Element.Name));
+
+        var balanced = new FlowSimulator(Line(55, 55, 100));
+        balanced.RunToEnd();
+        Assert.Empty(balanced.GetSummary().Constraints);
+    }
+
+    [Fact]
+    public void SummaryReportsUtilizationOfEveryProcess()
+    {
+        var sim = new FlowSimulator(Line(30, 40, 5000));
+        sim.RunToEnd();
+        var s = sim.GetSummary();
+        Assert.Equal(new[] { "P1", "P2" }, s.Utilization.Select(u => u.Element.Name));
+        Assert.Equal(1, s.Utilization[0].Utilization, 2);
+        Assert.InRange(s.Utilization[0].Produced, 959, 961);
+        Assert.Equal(480, s.Demand);
+        var fed = new FlowSimulator(Line(30, 40, 0));
+        fed.RunToEnd();
+        Assert.InRange(fed.GetSummary().Utilization[0].Utilization, 0.48, 0.52);
+    }
+
+    [Fact]
+    public void NewFieldsRoundTripAndOldFilesStillOpen()
+    {
+        var map = Line(configure: m =>
+        {
+            El(m, "P1").Metrics.WorkCenters = 4; El(m, "P1").Metrics.HoursPerDay = 16; El(m, "P1").Metrics.DaysPerWeek = 6;
+            El(m, "WIP").Metrics.MaxQuantity = 50; El(m, "WIP").Metrics.StopUpstreamWhenFull = false;
+            m.WorkingDaysPerWeek = 6; m.Connections[2].SharePercent = 80;
+        });
+        var json = MapJson.Serialize(map);
+        Assert.Contains("\"workCenters\": 4", json);
+        Assert.Contains("\"sharePercent\": 80", json);
+        Assert.Contains("\"stopUpstreamWhenFull\": false", json);
+        Assert.Contains("\"workingDaysPerWeek\": 6", json);
+        var again = MapJson.Deserialize(json);
+        Assert.Equal(16, El(again, "P1").Metrics.HoursPerDay);
+        Assert.Equal(80, again.Connections[2].SharePercent);
+        var old = MapJson.Deserialize(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.vsmap")));
+        Assert.Null(old.Elements[0].Metrics.WorkCenters);
+        Assert.Null(old.WorkingDaysPerWeek);
     }
 }

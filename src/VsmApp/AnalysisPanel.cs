@@ -34,7 +34,7 @@ public sealed class AnalysisPanel : Control
         }
 
         // Chart
-        var processes = map.TimelineElements.Where(e => e.Kind.SupportsProcessMetrics() && e.Metrics.CycleTime != null).ToList();
+        var processes = map.TimelineElements.Where(e => e.Kind.SupportsProcessMetrics() && e.Metrics.LineCycleTime != null).ToList();
         var chart = new Rect(0, y, w, 230);
         ctx.DrawRectangle(Ui.CanvasBackground, null, chart, 10, 10);
         ctx.DrawText(Ui.Text("Cycle Time vs. Takt", 13, FontWeight.Bold), new Point(12, y + 10));
@@ -42,12 +42,12 @@ public sealed class AnalysisPanel : Control
         if (processes.Count > 0)
         {
             var plot = new Rect(chart.X + 16, chart.Y + 50, chart.Width - 32, chart.Height - 90);
-            var max = Math.Max(processes.Max(p => p.Metrics.CycleTime!.Value), map.TaktTime ?? 0) * 1.15;
+            var max = Math.Max(processes.Max(p => p.Metrics.LineCycleTime!.Value), map.TaktTime ?? 0) * 1.15;
             if (max <= 0) max = 1;
             var slot = plot.Width / processes.Count;
             for (int i = 0; i < processes.Count; i++)
             {
-                var p = processes[i]; var ct = p.Metrics.CycleTime!.Value;
+                var p = processes[i]; var ct = p.Metrics.LineCycleTime!.Value;
                 var hgt = ct / max * plot.Height;
                 var bar = new Rect(plot.X + i * slot + slot * 0.2, plot.Bottom - hgt, slot * 0.6, hgt);
                 var over = map.TaktTime is double tk && ct > tk;

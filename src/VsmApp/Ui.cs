@@ -19,6 +19,7 @@ public static class Ui
     public static readonly IBrush Info = new SolidColorBrush(Color.FromRgb(0, 122, 255));
     public static readonly IBrush Material = new SolidColorBrush(Color.FromRgb(255, 149, 0));
     public static readonly IBrush Danger = new SolidColorBrush(Color.FromRgb(255, 59, 48));
+    public static readonly IBrush Blocked = new SolidColorBrush(Color.FromRgb(175, 82, 222));
     public static readonly IBrush Success = new SolidColorBrush(Color.FromRgb(52, 199, 89));
     public static readonly IBrush InventoryFill = new SolidColorBrush(Color.FromArgb(64, 255, 204, 0));
     public static readonly IBrush BufferFill = new SolidColorBrush(Color.FromArgb(46, 255, 149, 0));

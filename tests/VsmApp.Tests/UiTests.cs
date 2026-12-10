@@ -97,7 +97,8 @@ public class UiTests
         summary.Width = 560; summary.Height = 640;
         Shot(summary, "06-summary");
         var s = anim.Simulator.GetSummary();
-        Assert.Contains(s.Constraints, c => c.Element.Name == "Welding");
+        Assert.Equal(new[] { "Assembly" }, s.Constraints.Select(c => c.Element.Name));
+        Assert.Equal(3, s.Utilization.Count);
     }
 
     [AvaloniaFact]

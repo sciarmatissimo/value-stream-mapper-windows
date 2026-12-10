@@ -57,7 +57,7 @@ jobs:
       IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME || 'VincenzoRenzo.ValueStreamMapper' }}
       IDENTITY_PUBLISHER: ${{ vars.MSIX_PUBLISHER || 'CN=Vincenzo Renzo' }}
       PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME || 'Vincenzo Renzo' }}
-      PACKAGE_VERSION: ${{ vars.MSIX_VERSION || '1.0.0.0' }}
+      PACKAGE_VERSION: ${{ vars.MSIX_VERSION || '2.0.0.0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4

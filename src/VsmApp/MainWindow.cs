@@ -463,6 +463,7 @@ public sealed class MainWindow : Window
         void UpdateTakt() => takt.Text = m.TaktTime is double t ? $"Takt time: {VsmFormat.Seconds(t)}" : "Takt time: set demand and available time";
         panel.Children.Add(NumberRow("Customer demand (pcs/day)", m.CustomerDemandPerDay, v => { m.CustomerDemandPerDay = v ?? 0; UpdateTakt(); MarkChanged(); }));
         panel.Children.Add(NumberRow("Available time (min/day)", Math.Round(m.AvailableTimePerDay / 60), v => { m.AvailableTimePerDay = (v ?? 0) * 60; UpdateTakt(); MarkChanged(); }));
+        panel.Children.Add(NumberRow("Working days / week", m.WorkingDaysPerWeek ?? 5, v => { m.WorkingDaysPerWeek = v is double d ? Math.Clamp((int)d, 1, 7) : null; MarkChanged(); }));
         UpdateTakt();
         panel.Children.Add(takt);
         panel.Children.Add(new TextBlock { Text = "Takt time = available production time ÷ customer demand — the heartbeat of a lean system. Select an element on the canvas to edit its data box.", TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Ui.InkSecondary });
@@ -483,13 +484,18 @@ public sealed class MainWindow : Window
             panel.Children.Add(NumberRow("Uptime, %", m.UptimePercent, v => { m.UptimePercent = v; MarkChanged(); }));
             panel.Children.Add(NumberRow("Scrap rate, %", m.ScrapPercent, v => { m.ScrapPercent = v; MarkChanged(); }));
             panel.Children.Add(NumberRow("Batch size, pcs", m.BatchSize, v => { m.BatchSize = v; MarkChanged(); }));
+            panel.Children.Add(NumberRow("Work centers (CDL)", m.WorkCenters, v => { m.WorkCenters = v is double d ? Math.Max((int)d, 1) : null; MarkChanged(); }));
             panel.Children.Add(NumberRow("Operators", m.Operators, v => { m.Operators = v is double d ? (int)d : null; MarkChanged(); }));
             panel.Children.Add(NumberRow("Shifts / day", m.Shifts, v => { m.Shifts = v is double d ? (int)d : null; MarkChanged(); }));
             panel.Children.Add(TextRow("EPE (batch interval)", m.Epex ?? "", v => { m.Epex = v.Length == 0 ? null : v; MarkChanged(); }));
             var it = new CheckBox { Content = "Uses IT system", IsChecked = m.UsesITSystem };
             it.IsCheckedChanged += (_, _) => { m.UsesITSystem = it.IsChecked == true; MarkChanged(); };
             panel.Children.Add(it);
-            panel.Children.Add(new TextBlock { Text = "Usually VCT ≤ C/T ≤ production lead time. Effective machine cycle time = C/T + C/O ÷ batch size.", TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Ui.InkSecondary });
+            panel.Children.Add(new TextBlock { Text = "Usually VCT ≤ C/T ≤ production lead time. Effective machine cycle time = C/T + C/O ÷ batch size. With several identical work centers in parallel, the process C/T is the single-machine C/T ÷ work centers.", TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Ui.InkSecondary });
+            panel.Children.Add(Heading("Work Schedule"));
+            panel.Children.Add(NumberRow("Hours / day", m.HoursPerDay, v => { m.HoursPerDay = v is double d ? Math.Clamp(d, 0, 24) : null; MarkChanged(); }));
+            panel.Children.Add(NumberRow("Days / week", m.DaysPerWeek, v => { m.DaysPerWeek = v is double d ? Math.Clamp((int)d, 0, 7) : null; MarkChanged(); }));
+            panel.Children.Add(new TextBlock { Text = $"Used by the flow simulation. Leave empty to follow the map's schedule ({VsmFormat.Trim(Math.Round(map!.AvailableTimePerDay / 360) / 10)} h/day × {map.WorkingDaysPerWeek ?? 5} days/week). Example: 8 h/day × 5 days/week means the process works 8 hours and stops for 16.", TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Ui.InkSecondary });
         }
         if (e.Kind.HoldsInventory())
         {
@@ -498,13 +504,17 @@ public sealed class MainWindow : Window
             void UpdateDays() => days.Text = map!.InventoryDays(e) is double d ? $"Days of demand: {VsmFormat.Days(d)}" : "Days of demand: set customer demand in Map Settings";
             panel.Children.Add(NumberRow("Quantity, pcs", m.InventoryQty, v => { m.InventoryQty = v; UpdateDays(); MarkChanged(); }));
             UpdateDays(); panel.Children.Add(days);
+            panel.Children.Add(Heading("Stock Limit"));
+            panel.Children.Add(NumberRow("Max stock, pcs", m.MaxQuantity, v => { m.MaxQuantity = v; MarkChanged(); }));
+            var stop = new CheckBox { Content = "Stop upstream process when full", IsChecked = m.StopUpstreamWhenFull ?? true };
+            stop.IsCheckedChanged += (_, _) => { m.StopUpstreamWhenFull = stop.IsChecked == true; MarkChanged(); };
+            panel.Children.Add(stop);
+            panel.Children.Add(new TextBlock { Text = "In the flow simulation, a full stock either stops the upstream process until room appears, or — unchecked — is only flagged as over its maximum while production continues.", TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Ui.InkSecondary });
         }
         if (e.Kind is ElementKind.TruckShipment or ElementKind.TrainShipment or ElementKind.PlaneShipment or ElementKind.BoatShipment or ElementKind.MilkRun
             or ElementKind.ExpeditedTransport or ElementKind.Customer or ElementKind.Supplier or ElementKind.ScheduleBox or ElementKind.Delay
             or ElementKind.PaperQueue or ElementKind.ElectronicQueue or ElementKind.SlaHandoff or ElementKind.Milestone)
             panel.Children.Add(TextRow("Frequency (e.g. 1× day)", m.Frequency ?? "", v => { m.Frequency = v.Length == 0 ? null : v; MarkChanged(); }));
-        if (e.Kind == ElementKind.FifoLane)
-            panel.Children.Add(NumberRow("Max quantity, pcs", m.MaxQuantity, v => { m.MaxQuantity = v; MarkChanged(); }));
         if (e.Kind == ElementKind.IterationRework)
         {
             var rw = new CheckBox { Content = "Unplanned (rework)", IsChecked = m.IsRework };
@@ -531,6 +541,8 @@ public sealed class MainWindow : Window
         panel.Children.Add(Labeled("Flow type", kind));
         panel.Children.Add(note);
         panel.Children.Add(TextRow("Label (optional)", c.Label, v => { c.Label = v; MarkChanged(); }));
+        if (!c.Kind.IsInformation())
+            panel.Children.Add(NumberRow("Share of flow, % (empty = automatic)", c.SharePercent, v => { c.SharePercent = v; MarkChanged(); }));
         panel.Children.Add(new TextBlock { Text = $"From: {map!.Element(c.FromId)?.Name ?? "?"}\nTo: {map.Element(c.ToId)?.Name ?? "?"}", FontSize = 12 });
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         row.Children.Add(Btn("Reverse direction", () => { Snapshot(); (c.FromId, c.ToId) = (c.ToId, c.FromId); BuildInspector(); MarkChanged(); }));

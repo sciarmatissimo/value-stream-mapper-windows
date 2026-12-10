@@ -158,6 +158,7 @@ public static class IconPainter
         var m = e.Metrics;
         var rows = new List<(string, string)>();
         if (m.CycleTime is double ct) rows.Add(("C/T", VsmFormat.Seconds(ct)));
+        if (m.WorkCenters is int wc && wc > 1) rows.Add(("CDL", wc.ToString()));
         if (m.ChangeoverTime is double co) rows.Add(("C/O", VsmFormat.Seconds(co)));
         if (m.UptimePercent is double up) rows.Add(("Uptime", VsmFormat.Percent(up)));
         if (!string.IsNullOrEmpty(m.Epex)) rows.Add(("EPE", m.Epex));

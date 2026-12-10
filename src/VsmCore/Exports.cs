@@ -45,14 +45,19 @@ public static class Exports
         sb.AppendLine($"Throughput,Shipped (pcs),{Num(s.Shipped)},");
         sb.AppendLine($"Throughput,Demanded (pcs),{Num(s.Demand)},");
         if (s.Demand > 0) sb.AppendLine($"Throughput,Demand coverage (%),{(s.Shipped / s.Demand * 100).ToString("0.0", CultureInfo.InvariantCulture)},");
-        sb.AppendLine($"Throughput,Simulated time (s),{Num(s.SimTime)},");
+        sb.AppendLine($"Throughput,Horizon,{s.Horizon},");
+        sb.AppendLine($"Throughput,Simulated time (h),{(s.SimTime / 3600).ToString("0.00", CultureInfo.InvariantCulture)},");
         sb.AppendLine($"Throughput,Takt time (s),{Num(s.Takt)},");
         foreach (var a in s.Accumulations)
             sb.AppendLine($"Accumulation,{Escape(a.Element.Name)},{Num(a.Delta)},now {Num(a.Final)} pcs; peak {Num(a.Peak)} pcs");
         foreach (var c in s.Constraints)
             sb.AppendLine($"Constraint,{Escape(c.Element.Name)},{Num(c.Interval)},cycle (s) vs takt {Num(s.Takt)} s; {(int)(c.Utilization * 100)} % busy; +{Num(c.UpstreamGrowth)} pcs upstream");
+        foreach (var u in s.Utilization)
+            sb.AppendLine($"Utilization,{Escape(u.Element.Name)},{(u.Utilization * 100).ToString("0.0", CultureInfo.InvariantCulture)},% busy; {(u.Waiting * 100).ToString("0.0", CultureInfo.InvariantCulture)} % waiting; {(u.Blocked * 100).ToString("0.0", CultureInfo.InvariantCulture)} % blocked; {u.WorkCenters} work centers; C/T {Num(u.LineCycle)} s; {Num(u.Produced)} pcs");
+        foreach (var l in s.StockLimits)
+            sb.AppendLine($"Stock limit,{Escape(l.Element.Name)},{Num(l.Capacity)},peak {Num(l.Peak)} pcs{(l.Exceeded ? "; exceeded" : "")}");
         foreach (var st in s.StarvedSteps)
-            sb.AppendLine($"Starved,{Escape(st.Element.Name)},{(int)(st.Fraction * 100)},% of time idle waiting for material");
+            sb.AppendLine($"Waiting,{Escape(st.Element.Name)},{(int)(st.Fraction * 100)},% of time idle waiting for material");
         return sb.ToString();
     }
 

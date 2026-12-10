@@ -47,7 +47,7 @@ public static class ExportService
         const float W = 620, pad = 32;
         using var stream = File.Create(path);
         using var doc = SKDocument.CreatePdf(stream);
-        var canvas = doc.BeginPage(W, 820);
+        var canvas = doc.BeginPage(W, 1000);
         canvas.Clear(SKColors.White);
         using var title = new SKPaint { Color = SKColors.Black, TextSize = 22, IsAntialias = true, Typeface = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold) };
         using var sub = new SKPaint { Color = new SKColor(110, 110, 115), TextSize = 11, IsAntialias = true, Typeface = SKTypeface.FromFamilyName("Segoe UI") };
@@ -58,7 +58,7 @@ public static class ExportService
         float y = pad + 22;
         canvas.DrawText("Flow Summary", pad, y, title); y += 20;
         canvas.DrawText(string.IsNullOrEmpty(mapTitle) ? "Value stream" : mapTitle, pad, y, sub); y += 16;
-        canvas.DrawText($"Simulated {VsmFormat.Seconds(s.SimTime)} of flow · generated {DateTime.Now:g}", pad, y, muted); y += 24;
+        canvas.DrawText($"Horizon {s.Horizon} · simulated {s.SimTime / 3600:0.0} h · generated {DateTime.Now:g}", pad, y, muted); y += 24;
 
         var coverage = s.Demand > 0 ? s.Shipped / s.Demand : (double?)null;
         float cardW = (W - 2 * pad - 24) / 3;
@@ -93,10 +93,14 @@ public static class ExportService
         }
         Section("Where material accumulated", "No significant accumulation — flow kept pace with demand.",
             s.Accumulations.Select(a => (a.Element.Name, $"+{(int)a.Delta} pcs", $"now {(int)a.Final} · peak {(int)a.Peak}")).ToList());
-        Section("Constraint processes", "No process fell behind takt.",
+        Section("Machine utilization", "No processes on the material path.",
+            s.Utilization.Select(u => (u.Element.Name, $"{Math.Round(u.Utilization * 100)} % busy · {u.WorkCenters} CDL · C/T {VsmFormat.Seconds(u.LineCycle)}", $"waiting {Math.Round(u.Waiting * 100)} % · blocked {Math.Round(u.Blocked * 100)} % · {(int)u.Produced} pcs")).ToList());
+        if (s.StockLimits.Count > 0)
+            Section("Stock limits", "", s.StockLimits.Select(l => (l.Element.Name, $"max {(int)l.Capacity} pcs", $"peak {(int)l.Peak}" + (l.Exceeded ? " — exceeded" : ""))).ToList());
+        Section("Constraint processes", "No bottleneck emerged.",
             s.Constraints.Select(c => (c.Element.Name, $"{VsmFormat.Seconds(c.Interval)} vs takt {VsmFormat.Seconds(s.Takt)}", $"{(int)(c.Utilization * 100)} % busy · +{(int)c.UpstreamGrowth} pcs upstream")).ToList());
         if (s.StarvedSteps.Count > 0)
-            Section("Starved by upstream constraints", "", s.StarvedSteps.Select(st => (st.Element.Name, $"{(int)(st.Fraction * 100)} % idle", "waiting for material")).ToList());
+            Section("Waiting for material", "", s.StarvedSteps.Select(st => (st.Element.Name, $"{(int)(st.Fraction * 100)} % idle", "waiting for material")).ToList());
         doc.EndPage();
         doc.Close();
     }

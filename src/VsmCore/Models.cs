@@ -239,6 +239,13 @@ public sealed class ElementMetrics
     public double? MaxQuantity { get; set; }
     [JsonPropertyName("usesITSystem")] public bool UsesITSystem { get; set; }
     public bool IsRework { get; set; }
+    /// <summary>Identical work centers in parallel (process C/T = C/T ÷ work centers).</summary>
+    public int? WorkCenters { get; set; }
+    /// <summary>Shift schedule: working hours per day / days per week (null = map default).</summary>
+    public double? HoursPerDay { get; set; }
+    public int? DaysPerWeek { get; set; }
+    /// <summary>At max stock: stop the upstream process (default) or only flag it.</summary>
+    public bool? StopUpstreamWhenFull { get; set; }
 
     /// <summary>Effective machine cycle time: C/T + C/O ÷ batch size.</summary>
     [JsonIgnore]
@@ -251,6 +258,10 @@ public sealed class ElementMetrics
             return ct;
         }
     }
+
+    /// <summary>Cycle time of the whole process: one work center's effective cycle ÷ work centers in parallel.</summary>
+    [JsonIgnore]
+    public double? LineCycleTime => EffectiveCycleTime is double e ? e / Math.Max(WorkCenters ?? 1, 1) : null;
 
     public ElementMetrics Clone() => (ElementMetrics)MemberwiseClone();
 }
@@ -297,6 +308,8 @@ public sealed class VsmConnection
     [JsonPropertyName("fromID")] public Guid FromId { get; set; }
     [JsonPropertyName("toID")] public Guid ToId { get; set; }
     public string Label { get; set; } = "";
+    /// <summary>Share of the source's output sent along this material flow, in percent.</summary>
+    public double? SharePercent { get; set; }
 
     public VsmConnection() { }
 
@@ -305,7 +318,7 @@ public sealed class VsmConnection
         Kind = kind; FromId = from; ToId = to; Label = label;
     }
 
-    public VsmConnection Clone() => new() { Id = Id, Kind = Kind, FromId = FromId, ToId = ToId, Label = Label };
+    public VsmConnection Clone() => new() { Id = Id, Kind = Kind, FromId = FromId, ToId = ToId, Label = Label, SharePercent = SharePercent };
 }
 
 public sealed class ValueStreamMap
@@ -320,6 +333,8 @@ public sealed class ValueStreamMap
     public double CustomerDemandPerDay { get; set; }
     /// <summary>Available production time per day, in seconds.</summary>
     public double AvailableTimePerDay { get; set; }
+    /// <summary>Working days per week for the default shift schedule (null = 5).</summary>
+    public int? WorkingDaysPerWeek { get; set; }
     public List<VsmElement> Elements { get; set; } = new();
     public List<VsmConnection> Connections { get; set; } = new();
 
@@ -390,7 +405,7 @@ public sealed class ValueStreamMap
     public ValueStreamMap Clone() => new()
     {
         Id = Id, Title = Title, ProductFamily = ProductFamily, State = State, CreatedAt = CreatedAt, ModifiedAt = ModifiedAt,
-        CustomerDemandPerDay = CustomerDemandPerDay, AvailableTimePerDay = AvailableTimePerDay,
+        CustomerDemandPerDay = CustomerDemandPerDay, AvailableTimePerDay = AvailableTimePerDay, WorkingDaysPerWeek = WorkingDaysPerWeek,
         Elements = Elements.Select(e => e.Clone()).ToList(), Connections = Connections.Select(c => c.Clone()).ToList(),
     };
 }

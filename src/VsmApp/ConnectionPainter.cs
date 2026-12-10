@@ -30,8 +30,11 @@ public static class ConnectionPainter
                 Head(ctx, end, g.Angle, color, 8, false);
                 KanbanGlyph(ctx, c.Kind, new Point(g.MidX, g.MidY), g.Angle, color); break;
         }
-        if (!string.IsNullOrEmpty(c.Label))
-            Ui.DrawCentered(ctx, c.Label, new Point(g.MidX, g.MidY - 12), 8, FontWeight.Medium, color);
+        var caption = c.Label;
+        if (c.SharePercent is double share && !c.Kind.IsInformation())
+            caption = (string.IsNullOrEmpty(caption) ? "" : caption + " · ") + VsmFormat.Trim(share) + "%";
+        if (!string.IsNullOrEmpty(caption))
+            Ui.DrawCentered(ctx, caption, new Point(g.MidX, g.MidY - 12), 8, FontWeight.Medium, color);
     }
 
     private static Point Rot(Point origin, double angle, double x, double y) =>

@@ -126,10 +126,15 @@ public sealed class MapCanvas : Control
             if (level > 0)
             {
                 var pulse = 0.5 + 0.5 * Math.Sin(t / Math.Max(sim.Takt, 1) * 2);
-                var alpha = level == 2 ? 0.45 + 0.3 * pulse : 0.25 + 0.15 * pulse;
-                var halo = new Pen(new SolidColorBrush(Color.FromArgb((byte)(alpha * 255), 255, 59, 48)), level == 2 ? 5 : 3);
-                ctx.DrawRectangle(null, halo, frame.Inflate(10), 10, 10);
-                if (level == 2) Ui.DrawChip(ctx, "⚠ Bottleneck", new Point(frame.Center.X, frame.Y - 22), Ui.Danger, Brushes.White);
+                var alpha = level == 2 ? 0.45 + 0.3 * pulse : 0.35;
+                // Red = the bottleneck (one per stream); amber = work-in-process growing in front.
+                var color = level == 2 ? Color.FromArgb((byte)(alpha * 255), 255, 59, 48) : Color.FromArgb((byte)(alpha * 255), 255, 149, 0);
+                ctx.DrawRectangle(null, new Pen(new SolidColorBrush(color), level == 2 ? 5 : 3), frame.Inflate(10), 10, 10);
+                Ui.DrawChip(ctx, level == 2 ? "⚠ Bottleneck" : "WIP growing", new Point(frame.Center.X, frame.Y - 22), level == 2 ? Ui.Danger : Ui.Material, Brushes.White);
+            }
+            else if (sim.IsBlocked(node))
+            {
+                Ui.DrawChip(ctx, "Blocked", new Point(frame.Center.X, frame.Y - 22), Ui.Blocked, Brushes.White);
             }
             else if (sim.IsStarving(node))
             {
@@ -164,10 +169,12 @@ public sealed class MapCanvas : Control
             ctx.DrawRectangle(new SolidColorBrush(Color.FromArgb(216, 255, 149, 0)), null,
                 new Rect(frame.Center.X - cols * unit / 2 + col * unit, frame.Bottom + 6 + row * unit, unit - 1.2, unit - 1.2), 1, 1);
         }
-        var label = count.ToString("N0") + " pcs";
+        var label = node.Capacity is double cap ? $"{count:N0} / {(int)cap:N0} pcs" : count.ToString("N0") + " pcs";
         IBrush bg = Ui.InkSecondary;
-        if (delta >= 1) { label += "  ▲" + (int)Math.Round(delta); bg = delta > 15 ? Ui.Danger : Ui.Material; }
+        if (delta >= 1) { label += "  ▲" + (int)Math.Round(delta); bg = delta > Math.Max(15, node.InitialQueue * 0.1) ? Ui.Danger : Ui.Material; }
         else if (delta <= -1) { label += "  ▼" + (int)Math.Round(-delta); bg = Ui.Success; }
+        if (node.OverCapacity) { label += "  over max"; bg = Ui.Danger; }
+        else if (node.IsFull) { label += "  full"; bg = Ui.Blocked; }
         var y = frame.Bottom + 6 + ((visible + 5) / 6) * 6 + 10;
         Ui.DrawChip(ctx, label, new Point(frame.Center.X, y), bg, Brushes.White);
     }

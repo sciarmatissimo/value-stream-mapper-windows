@@ -134,7 +134,7 @@ public static class MapImportService
     private sealed class ElementColumns
     {
         public int Name = -1, Type = -1, Cycle = -1, Vct = -1, Changeover = -1, Uptime = -1, Operators = -1, Shifts = -1,
-            Epe = -1, Scrap = -1, Batch = -1, Inventory = -1, Frequency = -1, MaxQty = -1, X = -1, Y = -1, Note = -1, It = -1;
+            Epe = -1, Scrap = -1, Batch = -1, WorkCenters = -1, HoursPerDay = -1, DaysPerWeek = -1, Inventory = -1, Frequency = -1, MaxQty = -1, X = -1, Y = -1, Note = -1, It = -1;
     }
 
     private static ElementColumns? MapElementHeader(List<string> row)
@@ -155,6 +155,10 @@ public static class MapImportService
             else if (h.StartsWith("epe") || h.Contains("batchinterval")) cols.Epe = i;
             else if (h.Contains("scrap") || h.Contains("defect")) cols.Scrap = i;
             else if (h.Contains("batchsize")) cols.Batch = i;
+            else if (h.Contains("workcenter") || h == "cdl") cols.WorkCenters = i;
+            else if (h.Contains("hoursperday") || h.Contains("hoursday")) cols.HoursPerDay = i;
+            else if (h.Contains("daysperweek") || h.Contains("daysweek")) cols.DaysPerWeek = i;
+            else if (h.Contains("maxstock")) cols.MaxQty = i;
             else if ((h.Contains("inventory") || h.Contains("stock") || h == "qty" || h.Contains("quantitypcs")) && !h.Contains("day"))
             {
                 if (h.Contains("max")) cols.MaxQty = i; else cols.Inventory = i;
@@ -200,6 +204,9 @@ public static class MapImportService
             var epe = Cell(row, cols.Epe); m.Epex = epe.Length == 0 ? null : epe;
             m.ScrapPercent = ParseNumber(Cell(row, cols.Scrap));
             m.BatchSize = ParseNumber(Cell(row, cols.Batch));
+            m.WorkCenters = ParseNumber(Cell(row, cols.WorkCenters)) is double wc ? (int)wc : null;
+            m.HoursPerDay = ParseNumber(Cell(row, cols.HoursPerDay));
+            m.DaysPerWeek = ParseNumber(Cell(row, cols.DaysPerWeek)) is double dw ? (int)dw : null;
             m.InventoryQty = ParseNumber(Cell(row, cols.Inventory));
             var freq = Cell(row, cols.Frequency); m.Frequency = freq.Length == 0 ? null : freq;
             m.MaxQuantity = ParseNumber(Cell(row, cols.MaxQty));
@@ -216,7 +223,7 @@ public static class MapImportService
     {
         var result = new List<VsmConnection>();
         if (rows.Count == 0) return result;
-        int fromCol = 0, toCol = 1, kindCol = 2, labelCol = 3, start = 0;
+        int fromCol = 0, toCol = 1, kindCol = 2, labelCol = 3, shareCol = -1, start = 0;
         var header = rows[0];
         bool mapped = false;
         for (int i = 0; i < header.Count; i++)
@@ -226,6 +233,7 @@ public static class MapImportService
             else if (h is "to" or "target" or "destination") { toCol = i; mapped = true; }
             else if (h.Contains("flow") || h is "type" or "kind") kindCol = i;
             else if (h.Contains("label") || h.Contains("note")) labelCol = i;
+            else if (h.Contains("share") || h.Contains("split") || h.Contains("percent")) shareCol = i;
         }
         if (mapped) start = 1;
 
@@ -247,7 +255,10 @@ public static class MapImportService
             if (kindRaw.Length == 0) kind = ConnectionKind.Push;
             else kind = ConnectionKindFor(kindRaw) ?? throw new MapImportException(
                 $"Connections row {offset + 1}: unknown flow type “{kindRaw}”. Use Push, Material, Withdrawal, Manual Information, Electronic Information, or a kanban type.");
-            result.Add(new VsmConnection(kind, fromId, toId, Cell(row, labelCol)));
+            result.Add(new VsmConnection(kind, fromId, toId, Cell(row, labelCol))
+            {
+                SharePercent = ParseNumber(Cell(row, shareCol).Replace("%", "")),
+            });
         }
         return result;
     }
